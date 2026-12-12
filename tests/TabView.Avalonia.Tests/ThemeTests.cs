@@ -1,6 +1,6 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Animation;
@@ -14,8 +14,6 @@ using Avalonia.Input.Raw;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
-using Avalonia.Themes.Fluent;
-using Avalonia.Themes.Fluent2;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Xunit;
@@ -37,6 +35,28 @@ public static class TestAppBuilder
 
 public class ThemeTests
 {
+    [AvaloniaFact]
+    public void ChangingHeaderOffsetRelayoutsTabsAndAddButton()
+    {
+        var (window, tabs) = OpenTabs(true);
+        try
+        {
+            var items = Items(tabs);
+            var add = tabs.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PART_AddItemButton");
+            var initial = add.Bounds.X;
+            tabs.AdjacentHeaderItemOffset = 6;
+            Flush(window);
+            Assert.Equal(6, items[1].Bounds.Left - items[0].Bounds.Right);
+            Assert.Equal(initial + 12, add.Bounds.X);
+
+            tabs.AdjacentHeaderItemOffset = -4;
+            Flush(window);
+            Assert.Equal(-4, items[1].Bounds.Left - items[0].Bounds.Right);
+            Assert.Equal(initial - 8, add.Bounds.X);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public void Fluent2ButtonsUseTheDefaultTemplateWithIndependentTransitions()
     {
@@ -369,10 +389,7 @@ public class ThemeTests
     public void DemoCanSwitchBackAndForthWithOpenPickerAndRetainBothWindows()
     {
         var app = Assert.IsType<Demo.App>(Application.Current);
-        Demo.App.UseFluent2 = true;
-        app.Styles.Clear();
-        app.Styles.Add(new Fluent2Theme());
-        app.Styles.Add(new TabsViewFluent2Theme());
+        app.SetTheme(Demo.DemoTheme.Fluent2);
         app.RequestedThemeVariant = ThemeVariant.Dark;
         var first = new Demo.MainWindow();
         first.AddFirstPage();
@@ -405,19 +422,21 @@ public class ThemeTests
                     Assert.Contains(item.GetVisualDescendants().OfType<TextBlock>(),
                         text => text.Text == (index == 0 ? "Fluent" : "Fluent 2"));
                 }
-                var fluent2 = i % 2 != 0;
-                picker.SelectedIndex = fluent2 ? 1 : 0;
+                var previousTabs = first.MyTabsView;
+                var theme = i % 2 == 0 ? Demo.DemoTheme.Fluent : Demo.DemoTheme.Fluent2;
+                picker.SelectedIndex = (int)theme;
                 Flush(first);
                 Flush(second);
 
-                Assert.Equal(fluent2, Demo.App.UseFluent2);
+                Assert.Equal(theme, Demo.App.SelectedTheme);
+                previousTabs.AddItemCommand.Execute(null);
                 Assert.Equal(2, Pages(first.MyTabsView).Count);
                 Assert.Same(selectedPage, first.MyTabsView.SelectedPage);
                 Assert.Same(editor, ((ContentPage)Pages(first.MyTabsView)[0]).Content);
                 Assert.Equal("Keep this edit", editor.Text);
                 Assert.Same(movedPage, Assert.Single(Pages(second.MyTabsView)));
                 Assert.Equal(ThemeVariant.Dark, app.RequestedThemeVariant);
-                Assert.Equal(fluent2 ? 1 : 0, second.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex);
+                Assert.Equal((int)theme, second.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex);
             }
         }
         finally
@@ -560,16 +579,13 @@ public class ThemeTests
 
     private static Window CreateWindow(bool fluent2, TabsView tabs)
     {
-        var styles = Application.Current!.Styles;
-        styles.Clear();
-        styles.Add(fluent2 ? new Fluent2Theme() : new FluentTheme());
-        styles.Add(fluent2 ? new TabsViewFluent2Theme() : new TabsViewFluentTheme());
-        var window = new Window
+        var app = Assert.IsType<Demo.App>(Application.Current);
+        app.SetTheme(fluent2 ? Demo.DemoTheme.Fluent2 : Demo.DemoTheme.Fluent);
+        return new Window
         {
             Width = 900, Height = 400, Content = tabs,
             RequestedThemeVariant = ThemeVariant.Light
         };
-        return window;
     }
 
     private static TabsViewItem[] Items(TabsView tabs) => tabs.GetVisualDescendants()

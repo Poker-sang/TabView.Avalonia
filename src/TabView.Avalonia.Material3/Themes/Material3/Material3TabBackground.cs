@@ -42,7 +42,11 @@ internal sealed class Material3TabBackground : Decorator
         return result;
     }
 
-    public override void Render(DrawingContext context) => context.DrawGeometry(Background, null, Clip);
+    public override void Render(DrawingContext context)
+    {
+        if (Clip is { } outline)
+            context.DrawGeometry(Background, null, outline);
+    }
 
     private Geometry CreateOutline(Size size)
     {

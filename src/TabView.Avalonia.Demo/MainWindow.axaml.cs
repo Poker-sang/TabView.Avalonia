@@ -45,6 +45,7 @@ public partial class MainWindow : Window
         var pages = PageCollection;
         var state = new TabsState(pages.ToArray(), MyTabsView.SelectedIndex,
             MyTabsView.LeftHeaderContent, MyTabsView.InterTabController);
+        MyTabsView.AddTabButtonClick -= TabsView_OnAddTabButtonClick;
         pages.Clear();
         MyTabsView.LeftHeaderContent = null;
         MyTabsView.RightHeaderContent = null;

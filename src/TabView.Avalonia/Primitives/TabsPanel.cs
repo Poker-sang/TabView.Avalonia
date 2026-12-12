@@ -30,10 +30,22 @@ public class TabsPanel(TabsView tabsControl) : Panel
     protected override Size MeasureOverride(Size availableSize)
     {
         var draggedItem = GetDragItem();
+        if (draggedItem is null)
+            _itemWidth = GetAvailableWidth(availableSize);
 
-        return draggedItem is not null 
-            ? DragMeasureImpl(draggedItem, availableSize) 
-            : MeasureImpl(availableSize);
+        var itemSize = new Size(_itemWidth, availableSize.Height);
+        var height = 0d;
+        foreach (var item in Children)
+        {
+            item.Measure(itemSize);
+            height = double.Max(height, item.DesiredSize.Height);
+        }
+
+        var width = Children.Count * _itemWidth + int.Max(0, Children.Count - 1) * ItemOffset;
+        if (draggedItem is not null)
+            width = double.Max(width, draggedItem.X + _itemWidth);
+
+        return new Size(double.Max(0, width), height);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -46,7 +58,9 @@ public class TabsPanel(TabsView tabsControl) : Panel
             var oldDragItem = _dragItem;
             _dragItem = null;
                 
-            return DragCompletedArrangeImpl(oldDragItem, finalSize);
+            return Children.Contains(oldDragItem)
+                ? DragCompletedArrangeImpl(oldDragItem, finalSize)
+                : ArrangeImpl(finalSize);
         }
             
         _dragItem = draggedItem;
@@ -71,57 +85,6 @@ public class TabsPanel(TabsView tabsControl) : Panel
         }
     }
 
-    private Size MeasureImpl(Size availableSize)
-    {
-        _itemWidth = GetAvailableWidth(availableSize);
-
-        double height = 0;
-        double width = 0;
-
-        var isFirst = true;
-
-        foreach (var tabItem in Children)
-        {
-            tabItem.Measure(new Size(_itemWidth, availableSize.Height));
-
-            width += _itemWidth;
-            height = double.Max(tabItem.DesiredSize.Height, height);
-
-            if (!isFirst)
-                width += ItemOffset;
-
-            isFirst = false;
-        }
-
-        return new Size(width, height);
-    }
-
-    private Size DragMeasureImpl(TabsViewItem draggedItem, Size availableSize)
-    {
-        double height = 0;
-        double width = 0;
-
-        var isFirst = true;
-
-        foreach (var tabItem in Children)
-        {
-            tabItem.Measure(new Size(_itemWidth, availableSize.Height));
-                
-            width += _itemWidth;
-            height = double.Max(tabItem.DesiredSize.Height, height);
-
-            if (!isFirst)
-                width += ItemOffset;
-
-            isFirst = false;
-        }
-            
-        if (draggedItem.X + _itemWidth > width)
-            return new Size(draggedItem.X + _itemWidth, height);
-            
-        return new Size(width, height);
-    }
-
     private Size ArrangeImpl(Size finalSize)
     {
         double x = 0;
@@ -135,7 +98,7 @@ public class TabsPanel(TabsView tabsControl) : Panel
             if (child is not TabsViewItem tabItem)
                 continue;
 
-            tabItem.ZIndex = tabItem.IsSelected ? int.MaxValue : --z;
+            tabItem.ZIndex = tabItem.IsSelected ? ZIndexes.Selected : --z;
             tabItem.LogicalIndex = logicalIndex++;
             
             SetLocation(tabItem, x, _itemWidth);
@@ -150,52 +113,21 @@ public class TabsPanel(TabsView tabsControl) : Panel
 
     private Size DragArrangeImpl(TabsViewItem dragItem, Size finalSize)
     {
-        var dragItemsLocations = GetLocations(Children.OfType<TabsViewItem>(), dragItem);
-        
-        var currentCoord = 0.0;
+        var stride = _itemWidth + ItemOffset;
+        var minX = int.Clamp(tabsControl.FixedHeaderCount, 0, Children.Count - 1) * stride;
+        dragItem.X = double.Clamp(dragItem.X, minX, double.Max(minX, finalSize.Width - _itemWidth));
+        SetLocation(dragItem, dragItem.X, _itemWidth);
 
-        foreach (var location in dragItemsLocations)
+        var x = 0d;
+        foreach (var location in GetLocations(Children.OfType<TabsViewItem>(), dragItem))
         {
             var item = location.Item;
-
-            if (!Equals(item, dragItem) && item.LogicalIndex >= tabsControl.FixedHeaderCount)
-            {
-                SendToLocation(item, currentCoord, _itemWidth);
-            }
-            else
-            {
-                var maxX = finalSize.Width - _itemWidth;
-
-                if (dragItem.X > maxX)
-                    dragItem.X = maxX;
-
-                var minX = CalculateMinX();
-
-                if (dragItem.X < minX)
-                    dragItem.X = minX;
-
-                SetLocation(dragItem, dragItem.X, _itemWidth);
-            }
-                
-            currentCoord += _itemWidth + ItemOffset;
+            if (item != dragItem && item.LogicalIndex >= tabsControl.FixedHeaderCount)
+                SendToLocation(item, x, _itemWidth);
+            x += stride;
         }
-        
+
         return finalSize;
-    }
-
-    private double CalculateMinX()
-    {
-        if (tabsControl.FixedHeaderCount < 1)
-            return 0;
-        
-        double x = 0;
-
-        for (var index = 0; index < tabsControl.FixedHeaderCount; index++)
-        {
-            x += _itemWidth + ItemOffset;
-        }
-
-        return x;
     }
 
     private Size DragCompletedArrangeImpl(TabsViewItem dragItem, Size finalSize)
@@ -232,7 +164,7 @@ public class TabsPanel(TabsView tabsControl) : Panel
 
         var itemWidth = availableSize.Width / tabsCount - ItemOffset * (tabsCount - 1) / tabsCount;
 
-        return double.Min(ItemWidth, itemWidth);
+        return double.Max(0, double.Min(ItemWidth, itemWidth));
     }
 
     private IEnumerable<LocationInfo> GetLocations(IEnumerable<TabsViewItem> allItems, TabsViewItem dragItem)
@@ -259,18 +191,14 @@ public class TabsPanel(TabsView tabsControl) : Panel
 
     private async void SendToLocation(TabsViewItem item, double location, double width)
     {
-        var itemIsAnimating = _activeStoryboardTargetLocations.TryGetValue(item, out var activeTarget);
-        
-        if (itemIsAnimating)
+        if (_activeStoryboardTargetLocations.ContainsKey(item))
         {
             SetLocation(item, item.X, width);
             return;
         }
         
-        if (double.Abs(item.X - location) < 1.0 || itemIsAnimating && double.Abs(activeTarget - location) < 1.0)
-        {
+        if (double.Abs(item.X - location) < 1.0)
             return;
-        }
         
         _activeStoryboardTargetLocations[item] = location;
 

@@ -30,10 +30,9 @@ public class TabOutlineTests
     public void CrowdedFluentTabsKeepTheActiveCloseButtonAndRestoreOthersWhenSpaceReturns(Demo.DemoTheme theme, int count)
     {
         var app = Assert.IsType<Demo.App>(Application.Current);
-        app.SetTheme(theme == Demo.DemoTheme.Fluent2 ? Demo.DemoTheme.Fluent : Demo.DemoTheme.Fluent2);
         app.SetTheme(theme);
         var tabs = new TabsView { InterTabController = null, RightIndent = 0 };
-        var pages = (IList<Page>)tabs.Pages;
+        var pages = Assert.IsAssignableFrom<IList<Page>>(tabs.Pages);
         for (var i = 0; i < count; i++)
             pages.Add(new ContentPage
             {
@@ -95,13 +94,12 @@ public class TabOutlineTests
     public void FluentCloseButtonsPrioritizeCompleteGlyphsAtTheCompactBoundary(Demo.DemoTheme theme)
     {
         var app = Assert.IsType<Demo.App>(Application.Current);
-        app.SetTheme(theme == Demo.DemoTheme.Fluent2 ? Demo.DemoTheme.Fluent : Demo.DemoTheme.Fluent2);
         app.SetTheme(theme);
         var tabs = new TabsView
         {
             InterTabController = null, RightIndent = 0, ShowDefaultAddButton = false, TabItemWidth = 76
         };
-        var pages = (IList<Page>)tabs.Pages;
+        var pages = Assert.IsAssignableFrom<IList<Page>>(tabs.Pages);
         for (var index = 0; index < 3; index++)
             pages.Add(new ContentPage
             {
@@ -212,14 +210,14 @@ public class TabOutlineTests
     public void SelectedFluent2TabHasCurvedFeetOutsideBothEdges(double width, double scale)
     {
         var app = Assert.IsType<Demo.App>(Application.Current);
-        app.SetTheme(Demo.DemoTheme.Fluent);
         app.SetTheme(Demo.DemoTheme.Fluent2);
         var tabs = new TabsView { InterTabController = null, RightIndent = 0 };
         // High contrast makes clipped feet visible to the pixel check in either palette.
         tabs.Resources["TabsViewFluent2StripBackground"] = Brushes.Black;
         tabs.Resources["TabsViewFluent2ContentBackground"] = Brushes.White;
+        var pages = Assert.IsAssignableFrom<IList<Page>>(tabs.Pages);
         for (var i = 0; i < 3; i++)
-            ((IList<Page>)tabs.Pages).Add(new ContentPage { Header = $"Tab {i}" });
+            pages.Add(new ContentPage { Header = $"Tab {i}" });
         tabs.SelectedIndex = 1;
         var window = new Window { Width = width, Height = 100, Content = tabs, RequestedThemeVariant = ThemeVariant.Light };
         window.Show();
@@ -268,11 +266,11 @@ public class TabOutlineTests
     public void HoverHidesBothAdjacentDividersAndRestoresThemOnExit(Demo.DemoTheme theme)
     {
         var app = Assert.IsType<Demo.App>(Application.Current);
-        app.SetTheme(theme == Demo.DemoTheme.Fluent2 ? Demo.DemoTheme.Fluent : Demo.DemoTheme.Fluent2);
         app.SetTheme(theme);
         var window = new Demo.MainWindow();
         window.AddFirstPage();
-        ((IList<Page>)window.MyTabsView.Pages).Add(new ContentPage { Header = "Fourth tab" });
+        var pages = Assert.IsAssignableFrom<IList<Page>>(window.MyTabsView.Pages);
+        pages.Add(new ContentPage { Header = "Fourth tab" });
         window.MyTabsView.SelectedIndex = 0;
         window.Show();
         Flush(window);

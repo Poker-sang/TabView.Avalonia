@@ -27,13 +27,12 @@ public class TabsView : TabbedPage
 
     private readonly TabsPanel _tabsPanel;
     private TabsViewItem? _draggedItem;
-    private bool _dragging;
     private DragTabControl? _tabControl;
-    private Control? _leftHeaderContentDraggable;
-    private Control? _rightHeaderContentDraggable;
+    private INameScope? _tabControlParts;
 
     // Inter-tab state: active during a tear-off / floating window drag
     private FloatingDragState? _floatingState;
+    private IPointer? _capturedPointer;
 
     // Pointer position relative to DragTabItem at drag start (DIPs).
     // Captured once so that tear-off preserves the original grab point.
@@ -41,17 +40,7 @@ public class TabsView : TabbedPage
 
     #endregion
 
-    #region Static Instance Tracking
-
-    private static readonly HashSet<TabsView> _LoadedInstances = [];
-
-    /// <summary>
-    /// All currently loaded (attached to visual tree) <see cref="TabsView"/> instances.
-    /// Used for finding merge targets during inter-tab drag.
-    /// </summary>
-    internal static IReadOnlySet<TabsView> LoadedInstances => _LoadedInstances;
-
-    #endregion
+    private static readonly HashSet<TabsView> LoadedInstances = [];
 
     #region Avalonia Properties
 
@@ -121,8 +110,8 @@ public class TabsView : TabbedPage
 
         _tabsPanel.DragCompleted += TabsPanelOnDragCompleted;
 
-        AddItemCommand = new SimpleActionCommand(AddItem);
-        CloseItemCommand = new SimpleParamActionCommand(CloseItem);
+        AddItemCommand = new SimpleActionCommand(_ => AddTabButtonClick?.Invoke(this, EventArgs.Empty));
+        CloseItemCommand = new SimpleActionCommand(CloseItem);
     }
 
     private void ItemMiddleClick(object? sender, RoutedEventArgs e)
@@ -307,50 +296,61 @@ public class TabsView : TabbedPage
     {
         base.OnApplyTemplate(e);
 
-        if (e.NameScope.Find<DragTabControl>("PART_TabControl") is { } tabControl)
-            ConfigureTabControl(tabControl);
+        ConfigureTabControl(e.NameScope.Find<DragTabControl>("PART_TabControl"));
     }
 
     internal void OnTabControlTemplateApplied(DragTabControl tabControl, TemplateAppliedEventArgs e)
     {
-        if (!ReferenceEquals(_tabControl, tabControl))
-            ConfigureTabControl(tabControl);
-
-        AddDragHandler(e.NameScope.Find<Rectangle>("PART_LeftDragWindowThumb"));
-        AddDragHandler(e.NameScope.Find<Rectangle>("PART_RightDragWindowThumb"));
-        AddDragHandler(e.NameScope.Find<Rectangle>("PART_MiddleDragWindowThumb"));
-        _leftHeaderContentDraggable = e.NameScope.Find<ContentPresenter>("PART_LeftHeaderContent");
-        if (LeftHeaderContentDraggable)
-            AddDragHandler(_leftHeaderContentDraggable);
-        _rightHeaderContentDraggable = e.NameScope.Find<ContentPresenter>("PART_RightHeaderContent");
-        if (RightHeaderContentDraggable)
-            AddDragHandler(_rightHeaderContentDraggable);
+        ConfigureTabControl(tabControl);
+        SetWindowDragHandlers(false);
+        _tabControlParts = e.NameScope;
+        SetWindowDragHandlers(true);
     }
 
-    private void ConfigureTabControl(DragTabControl tabControl)
+    private void ConfigureTabControl(DragTabControl? tabControl)
     {
+        if (_tabControl == tabControl)
+            return;
+
+        SetWindowDragHandlers(false);
+        _tabControlParts = null;
+        _tabControl?.Owner = null;
         _tabControl = tabControl;
+        if (tabControl is null)
+            return;
+
         tabControl.Owner = this;
         tabControl.ItemsPanel = new FuncTemplate<Panel?>(() => _tabsPanel);
         tabControl.ApplyTemplate();
     }
 
-    private void AddDragHandler(Control? control)
+    private void SetWindowDragHandlers(bool attach)
     {
-        if (control is null)
+        if (_tabControlParts is not { } parts)
             return;
 
-        control.AddHandler(PointerPressedEvent, OnThumbBeginDrag, handledEventsToo: true);
-        control.DoubleTapped += WindowDragThumbOnDoubleTapped;
+        SetDragHandler(parts.Find<Rectangle>("PART_LeftDragWindowThumb"), attach);
+        SetDragHandler(parts.Find<Rectangle>("PART_RightDragWindowThumb"), attach);
+        SetDragHandler(parts.Find<Rectangle>("PART_MiddleDragWindowThumb"), attach);
+        SetDragHandler(parts.Find<ContentPresenter>("PART_LeftHeaderContent"), attach && LeftHeaderContentDraggable);
+        SetDragHandler(parts.Find<ContentPresenter>("PART_RightHeaderContent"), attach && RightHeaderContentDraggable);
     }
 
-    private void RemoveDragHandler(Control? control)
+    private void SetDragHandler(Control? control, bool attach)
     {
         if (control is null)
             return;
 
-        control.RemoveHandler(PointerPressedEvent, OnThumbBeginDrag);
-        control.DoubleTapped -= WindowDragThumbOnDoubleTapped;
+        if (attach)
+        {
+            control.AddHandler(PointerPressedEvent, OnThumbBeginDrag, handledEventsToo: true);
+            control.DoubleTapped += WindowDragThumbOnDoubleTapped;
+        }
+        else
+        {
+            control.RemoveHandler(PointerPressedEvent, OnThumbBeginDrag);
+            control.DoubleTapped -= WindowDragThumbOnDoubleTapped;
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -360,6 +360,7 @@ public class TabsView : TabbedPage
         if (change.Property == AdjacentHeaderItemOffsetProperty)
         {
             _tabsPanel.ItemOffset = AdjacentHeaderItemOffset;
+            _tabsPanel.InvalidateMeasure();
         }
         else if (change.Property == TabItemWidthProperty)
         {
@@ -368,29 +369,23 @@ public class TabsView : TabbedPage
         }
         else if (change.Property == LeftHeaderContentDraggableProperty)
         {
-            if (LeftHeaderContentDraggable)
-                AddDragHandler(_leftHeaderContentDraggable);
-            else
-                RemoveDragHandler(_leftHeaderContentDraggable);
+            SetDragHandler(_tabControlParts?.Find<ContentPresenter>("PART_LeftHeaderContent"), LeftHeaderContentDraggable);
         }
         else if (change.Property == RightHeaderContentDraggableProperty)
         {
-            if (RightHeaderContentDraggable)
-                AddDragHandler(_rightHeaderContentDraggable);
-            else
-                RemoveDragHandler(_rightHeaderContentDraggable);
+            SetDragHandler(_tabControlParts?.Find<ContentPresenter>("PART_RightHeaderContent"), RightHeaderContentDraggable);
         }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _LoadedInstances.Add(this);
+        LoadedInstances.Add(this);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _LoadedInstances.Remove(this);
+        LoadedInstances.Remove(this);
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -416,8 +411,11 @@ public class TabsView : TabbedPage
         }
     }
 
-    private void SetSelectedNewTab(IList items, int removedItemIndex) =>
-        SelectedIndex = removedItemIndex == items.Count ? items.Count - 1 : removedItemIndex;
+    private IList? MutableItems =>
+        ((IEnumerable?)ItemsSource ?? Pages) is IList { IsReadOnly: false, IsFixedSize: false } items ? items : null;
+
+    private IList? GetTransferItems(object item) =>
+        ItemsSource is null && item is not Page ? null : MutableItems;
 
     private IEnumerable<TabsViewItem> DragTabItems()
     {
@@ -440,13 +438,14 @@ public class TabsView : TabbedPage
     private bool TryRemoveItemForTransfer(object item, TabsViewItem? container, out int removedIndex)
     {
         removedIndex = IndexOfItem(item);
-        if (removedIndex is -1)
+        if (removedIndex < 0 || MutableItems is not { } items)
             return false;
 
         ReleaseTransferredContainer(container);
         SelectTransferReplacement(item, removedIndex);
 
-        return RemoveSourceItem(item);
+        items.Remove(item);
+        return true;
     }
 
     private void SelectTransferReplacement(object item, int removedIndex)
@@ -477,31 +476,6 @@ public class TabsView : TabbedPage
         container.Y = 0;
     }
 
-    private object? ItemAt(int index)
-    {
-        if (_tabControl is { } tabControl)
-        {
-            var itemsView = tabControl.ItemsView;
-            if ((uint) index < (uint) itemsView.Count)
-                return itemsView[index];
-        }
-
-        var source = (IEnumerable?) ItemsSource ?? Pages;
-        if (source is null)
-            return null;
-
-        var currentIndex = 0;
-        foreach (var item in source)
-        {
-            if (currentIndex == index)
-                return item;
-
-            currentIndex++;
-        }
-
-        return null;
-    }
-
     private int IndexOfItem(object? item)
     {
         if (item is null)
@@ -529,24 +503,6 @@ public class TabsView : TabbedPage
         return -1;
     }
 
-    private bool TryGetMutableItems(out IList items)
-    {
-        if (ItemsSource is IList itemsSource)
-        {
-            items = itemsSource;
-            return true;
-        }
-
-        if (Pages is IList pages)
-        {
-            items = pages;
-            return true;
-        }
-
-        items = null!;
-        return false;
-    }
-
     private void SelectItem(object? item)
     {
         if (_tabControl is not null)
@@ -558,144 +514,79 @@ public class TabsView : TabbedPage
         SelectedIndex = IndexOfItem(item);
     }
 
-    private bool RemoveSourceItem(object? item)
-    {
-        if (item is null || !TryGetMutableItems(out var items))
-            return false;
-
-        items.Remove(item);
-        return true;
-    }
-
-    private bool InsertSourceItem(int index, object item)
-    {
-        if (!TryGetMutableItems(out var items))
-            return false;
-
-        if (index >= items.Count)
-            items.Add(item);
-        else
-            items.Insert(index, item);
-
-        return true;
-    }
-
-    private bool AddSourceItem(object item) => InsertSourceItem(ItemCount, item);
-
     private void ItemDragStarted(object? sender, DragTabDragStartedEventArgs e)
     {
+        if (ItemFromContainer(e.TabItem) is not { } item)
+            return;
+
         _draggedItem = e.TabItem;
-
         e.Handled = true;
-
         _draggedItem.IsSelected = true;
 
-        // Record pointer position relative to the tab at drag start.
-        // This is used later by MonitorBreach so that the new window places
-        // the tab under the cursor at the same offset as the original grab.
-        var thumb = _draggedItem.FindDescendantOfType<LeftPressedThumb>();
-        if (thumb is not null)
-        {
-            try
-            {
-                var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-                var cursorScreen = thumb.LastScreenPosition;
-                var tabScreen = _draggedItem.PointToScreen(new Point(0, 0));
-                _dragStartPointerInTab = new Point(
-                    (cursorScreen.X - tabScreen.X) / scaling,
-                    (cursorScreen.Y - tabScreen.Y) / scaling);
-            }
-            catch
-            {
-                _dragStartPointerInTab = new Point(_draggedItem.Bounds.Width / 2, _draggedItem.Bounds.Height / 2);
-            }
-        }
+        // Preserve the grab point in tab coordinates across windows and DPI changes.
+        _dragStartPointerInTab = _draggedItem.DragThumb is { } thumb
+            ? _draggedItem.PointToClient(thumb.LastScreenPosition)
+            : new Rect(_draggedItem.Bounds.Size).Center;
 
-        if (ItemFromContainer(_draggedItem) is { } item)
-        {
-            if (item is TabItem tabItem)
-                tabItem.IsSelected = true;
+        if (item is TabItem tabItem)
+            tabItem.IsSelected = true;
 
-            SelectedItem = item;
-        }
+        SelectedItem = item;
     }
 
     private void ItemDragDelta(object? sender, DragTabDragDeltaEventArgs e)
     {
-        if (_draggedItem is null || _floatingState is not null)
-        {
-            // After tear-off, _draggedItem is null and pointer tracking
-            // is handled by OnPointerMoved instead of DragDelta events.
-            e.Handled = true;
+        if (_draggedItem != e.TabItem)
             return;
-        }
 
-        if (_draggedItem.LogicalIndex < FixedHeaderCount)
-        {
-            e.Handled = true;
+        e.Handled = true;
+        if (_floatingState is not null || _draggedItem.LogicalIndex < FixedHeaderCount || MutableItems is null)
             return;
-        }
 
-        // Single-tab windows: immediately start window drag for merge capability
         if (ItemCount < 2 && InterTabController is not null)
         {
             StartSingleTabWindowDrag(e);
-            e.Handled = true;
             return;
         }
 
-        if (!_dragging)
-        {
-            _dragging = true;
+        if (!_draggedItem.IsDragging)
             SetDraggingItem(_draggedItem);
-        }
 
         _draggedItem.X += e.DragDeltaEventArgs.Vector.X;
         _draggedItem.Y += e.DragDeltaEventArgs.Vector.Y;
 
-        if (InterTabController is { } controller)
-        {
-            // Check if pointer has breached the tab header boundary → tear off
-            MonitorBreach(e.PointerScreenPosition, controller, false);
-        }
+        if (InterTabController is { } controller && _draggedItem.DragThumb?.CapturedPointer is { } pointer)
+            MonitorBreach(e.PointerScreenPosition, controller, pointer);
 
         Dispatcher.UIThread.Post(_tabsPanel.InvalidateMeasure, DispatcherPriority.Loaded);
-
-        e.Handled = true;
     }
 
     private void ItemDragCompleted(object? sender, DragTabDragCompletedEventArgs e)
     {
+        if (_draggedItem != e.TabItem)
+            return;
+
         if (_floatingState is not null)
         {
-            // DragCompleted fired because we transferred capture from LeftPressedThumb
-            // to TabsControl in MonitorBreach. Don't do normal cleanup — MonitorBreach
-            // is still running and OnPointerMoved/Released will handle the rest.
+            // Capture moved from the thumb to this view; the drag is still active.
             e.Handled = true;
             return;
         }
 
-        foreach (var item in DragTabItems())
-        {
-            item.IsDragging = false;
-            item.IsSiblingDragging = false;
-        }
-
+        if (_draggedItem.IsDragging)
+            SetDraggingItem(null);
+        else
+            _draggedItem = null;
         Dispatcher.UIThread.Post(_tabsPanel.InvalidateMeasure, DispatcherPriority.Loaded);
-
-        _dragging = false;
     }
 
-    private void SetDraggingItem(TabsViewItem draggedItem)
+    private void SetDraggingItem(TabsViewItem? draggedItem)
     {
         foreach (var item in DragTabItems())
         {
-            item.IsDragging = false;
-            item.IsSiblingDragging = true;
+            item.IsDragging = item == draggedItem;
+            item.IsSiblingDragging = draggedItem is not null && item != draggedItem;
         }
-
-        draggedItem.IsDragging = true;
-        draggedItem.IsSiblingDragging = false;
     }
 
     private void TabsPanelOnDragCompleted()
@@ -707,11 +598,9 @@ public class TabsView : TabbedPage
 
     private void MoveTabModelsIfNeeded()
     {
-        var draggedItem = _draggedItem!;
-
-        if (ItemFromContainer(draggedItem) is not { } item)
+        if (_draggedItem is not { } draggedItem || ItemFromContainer(draggedItem) is not { } item)
             return;
-        if (!TryGetMutableItems(out var list))
+        if (MutableItems is not { } list)
             return;
         if (draggedItem.LogicalIndex == list.IndexOf(item))
             return;
@@ -749,45 +638,29 @@ public class TabsView : TabbedPage
         window?.RestoreWindow();
     }
 
-    private void AddItem() => AddTabButtonClick?.Invoke(this, EventArgs.Empty);
-
     private void CloseItem(object? tabItemSource)
     {
         ArgumentNullException.ThrowIfNull(tabItemSource);
 
-        if (tabItemSource is not TabsViewItem tabItem)
+        if (tabItemSource is not TabsViewItem container || ItemFromContainer(container) is not { } item)
             return;
 
-        RemoveItem(tabItem);
-    }
-
-    private void RemoveItem(TabsViewItem container)
-    {
-        var item = ItemFromContainer(container);
-        var removedItemIndex = IndexOfItem(item);
-        if (removedItemIndex is -1)
+        var closing = new TabClosingEventArgs(item, container);
+        TabClosing?.Invoke(this, closing);
+        if (closing.Cancel || MutableItems is not { } items)
             return;
 
-        TabClosingEventArgs tabClosingEventArgs = new(item, container);
-        TabClosing?.Invoke(this, tabClosingEventArgs);
-        if (tabClosingEventArgs.Cancel)
+        var index = items.IndexOf(item);
+        if (index < 0)
             return;
 
-        var removedItemIsSelected = SelectedItem == item;
-        if (!RemoveSourceItem(item))
-            return;
-
-        var closedEventArgs = new TabClosedEventArgs(item, container);
-        TabClosed?.Invoke(this, closedEventArgs);
-        if (ItemCount is 0)
-        {
+        var wasSelected = SelectedItem == item;
+        items.RemoveAt(index);
+        TabClosed?.Invoke(this, new TabClosedEventArgs(item, container));
+        if (ItemCount == 0)
             this.FindLogicalAncestorOfType<Window>()?.Close();
-        }
-        else if (removedItemIsSelected)
-        {
-            if (TryGetMutableItems(out var items))
-                SetSelectedNewTab(items, removedItemIndex);
-        }
+        else if (wasSelected)
+            SelectedIndex = int.Min(index, ItemCount - 1);
     }
 
     #region Inter-Tab Drag Support
@@ -799,7 +672,7 @@ public class TabsView : TabbedPage
     /// </summary>
     internal bool IsPointInTabHeaderArea(PixelPoint screenPoint)
     {
-        if (!IsVisible || !IsArrangeValid)
+        if (!IsEffectivelyVisible || !IsEffectivelyEnabled || !IsArrangeValid)
             return false;
 
         return TryGetPointInHeaderArea(screenPoint, out var point, out var headerArea)
@@ -821,24 +694,14 @@ public class TabsView : TabbedPage
     private bool TryGetPointInHeaderArea(PixelPoint screenPoint, out Point point, out Control headerArea)
     {
         headerArea = _tabsPanel.FindAncestorOfType<TopPanel>() as Control ?? _tabsPanel;
-        point = default;
-
-        if (!headerArea.IsArrangeValid)
-            return false;
-
-        try
+        if (!headerArea.IsArrangeValid || !headerArea.IsAttachedToVisualTree())
         {
-            var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-            var origin = headerArea.PointToScreen(new Point(0, 0));
-            point = new Point(
-                (screenPoint.X - origin.X) / scaling,
-                (screenPoint.Y - origin.Y) / scaling);
-            return true;
-        }
-        catch
-        {
+            point = default;
             return false;
         }
+
+        point = headerArea.PointToClient(screenPoint);
+        return true;
     }
 
     /// <summary>
@@ -851,61 +714,24 @@ public class TabsView : TabbedPage
         if (TopLevel.GetTopLevel(this) is not Window sourceWindow)
             return;
 
-        var draggedItem = _draggedItem!;
-
-        // Get the pointer from LeftPressedThumb so we can transfer capture
-        var thumb = draggedItem.FindDescendantOfType<LeftPressedThumb>();
-        var pointer = thumb?.CapturedPointer;
-        if (pointer is null)
+        if (_draggedItem?.DragThumb?.CapturedPointer is not { } pointer ||
+            ItemFromContainer(_draggedItem) is not { } item)
             return;
 
-        var cursorScreen = e.PointerScreenPosition;
-        var dragOffset = new Point(
-            cursorScreen.X - sourceWindow.Position.X,
-            cursorScreen.Y - sourceWindow.Position.Y);
+        var dragOffset = e.PointerScreenPosition - sourceWindow.Position;
 
-        // Set floating state BEFORE capture transfer (same pattern as MonitorBreach).
-        // pointer.Capture(this) will synchronously fire DragCompleted on LeftPressedThumb;
-        // ItemDragCompleted checks _floatingState and returns early.
-        _floatingState = new FloatingDragState
-        {
-            FloatingWindow = sourceWindow,
-            FloatingTabsControl = this,
-            DragOffset = dragOffset
-        };
+        // Transferring capture synchronously raises DragCompleted on the thumb.
+        _floatingState = new FloatingDragState(sourceWindow, this, item, dragOffset);
 
-        // Transfer pointer capture: LeftPressedThumb → TabsControl
-        pointer.Capture(this);
-
-        // Reset tab drag state — the tab is no longer "being dragged" visually
+        CaptureDrag(pointer);
         _draggedItem = null;
-        _dragging = false;
-        foreach (var di in DragTabItems())
-        {
-            di.IsDragging = false;
-            di.IsSiblingDragging = false;
-            di.X = 0;
-            di.Y = 0;
-        }
-
-        Dispatcher.UIThread.Post(_tabsPanel.InvalidateMeasure, DispatcherPriority.Loaded);
     }
 
     /// <summary>
-    /// Detects if the pointer has moved outside the tab header area by the configured grace distance.
-    /// If so, initiates a tear-off: transfers pointer capture to this <see cref="TabsView"/>,
-    /// removes the tab from source, creates a floating window, and adds the tab to it.
-    /// From that point on, <see cref="OnPointerMoved"/> and <see cref="OnPointerReleased"/>
-    /// handle floating window tracking and merge completion.
+    /// Tears off a tab outside the configured grace area. After a merge this view
+    /// already has capture; otherwise it takes over from the thumb.
     /// </summary>
-    /// 
-    /// <remarks>
-    /// Checks if the pointer has moved outside the tab header area during a continued
-    /// merged-item drag. If so, tears the tab off into a new floating window.
-    /// Similar to <see cref="MonitorBreach"/> but works when the pointer is already
-    /// captured to this <see cref="TabsView"/> (not to a <see cref="LeftPressedThumb"/>).
-    /// </remarks>
-    private void MonitorBreach(PixelPoint cursorScreen, InterTabController controller, bool fromMergedDrag)
+    private void MonitorBreach(PixelPoint cursorScreen, InterTabController controller, IPointer pointer)
     {
         if (ItemCount < 2)
             return; // Don't tear off the last tab; single-tab windows use native window drag.
@@ -916,53 +742,12 @@ public class TabsView : TabbedPage
                 controller.VerticalPopoutGrace))
             return;
 
-        // === Breach detected: initiate tear-off (Edge-style) ===
-        if (TopLevel.GetTopLevel(this) is not Window sourceWindow)
+        if (TopLevel.GetTopLevel(this) is not Window sourceWindow || _draggedItem is not { } draggedItem ||
+            ItemFromContainer(draggedItem) is not { } item)
             return;
 
-        var draggedItem = _draggedItem!;
-
-        // Get the data item to transfer
-        if (ItemFromContainer(draggedItem) is not { } item)
-            return;
-
-        IPointer? pointer = null;
-        if (!fromMergedDrag)
-        {
-            // Get the pointer from LeftPressedThumb so we can transfer capture
-            var thumb = draggedItem.FindDescendantOfType<LeftPressedThumb>();
-            pointer = thumb?.CapturedPointer;
-            if (pointer is null)
-                return;
-        }
-
-        // Use the pointer-in-tab offset captured at drag start, so the
-        // new window positions the tab under the cursor at the original grab point.
-        var pointerInTab = _dragStartPointerInTab;
-
-        // In the new window the tab will be offset from the window's top-left by
-        // the same header structure (LeftThumb + LeftHeaderContent).  Estimate that offset
-        // from the source layout so we can place the window correctly.
-        Point tabOriginInWindow;
-        try
-        {
-            var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-            var panelScreenOrigin = _tabsPanel.PointToScreen(new Point(0, 0));
-            tabOriginInWindow = new Point(
-                (panelScreenOrigin.X - sourceWindow.Position.X) / scaling,
-                (panelScreenOrigin.Y - sourceWindow.Position.Y) / scaling);
-        }
-        catch
-        {
-            tabOriginInWindow = new Point(LeftIndent, 0);
-        }
-
-        var sourceScaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-
-        // dragOffset (in pixels) = distance from new window top-left to cursor
-        var dragOffset = new Point(
-            (tabOriginInWindow.X + pointerInTab.X) * sourceScaling,
-            (tabOriginInWindow.Y + pointerInTab.Y) * sourceScaling);
+        // The torn-off tab starts at the panel origin. Keep the offset in screen pixels.
+        var dragOffset = _tabsPanel.PointToScreen(_dragStartPointerInTab) - sourceWindow.Position;
 
         double newWidth, newHeight;
         if (sourceWindow.WindowState is WindowState.Maximized)
@@ -976,64 +761,59 @@ public class TabsView : TabbedPage
             newHeight = sourceWindow.Height;
         }
 
-        // Create the new host window
-        TabsHost newTabHost;
+        TabsHost host;
         try
         {
-            newTabHost = controller.InterTabClient.GetNewHost(controller, new TabsHost(sourceWindow, this));
+            host = controller.InterTabClient.GetNewHost(controller, new TabsHost(sourceWindow, this));
         }
         catch
         {
-            return; // client couldn't create a host; silently abort
+            return; // A custom client may be unable to create a window.
         }
 
-        var floatingWindow = newTabHost.Window;
-        var floatingTabsControl = newTabHost.TabsControl;
+        var (floatingWindow, floatingTabsControl) = host;
+        if (floatingWindow == sourceWindow || floatingTabsControl == this)
+            return;
 
-        // Propagate inter-tab configuration so the new window can also tear off & merge
-        floatingTabsControl.InterTabController ??= new InterTabController
+        if (floatingTabsControl.GetTransferItems(item) is not { } hostItems)
         {
-            InterTabClient = controller.InterTabClient,
-            Partition = controller.Partition,
-            HorizontalPopoutGrace = controller.HorizontalPopoutGrace,
-            VerticalPopoutGrace = controller.VerticalPopoutGrace
-        };
+            floatingWindow.Close();
+            return;
+        }
+
+        // A fresh view has a non-null default controller. Keep explicit host settings.
+        if (!floatingTabsControl.IsSet(InterTabControllerProperty))
+        {
+            floatingTabsControl.SetCurrentValue(InterTabControllerProperty, new InterTabController
+            {
+                InterTabClient = controller.InterTabClient,
+                Partition = controller.Partition,
+                HorizontalPopoutGrace = controller.HorizontalPopoutGrace,
+                VerticalPopoutGrace = controller.VerticalPopoutGrace
+            });
+        }
 
         floatingWindow.Width = newWidth;
         floatingWindow.Height = newHeight;
         floatingWindow.WindowStartupLocation = WindowStartupLocation.Manual;
-        floatingWindow.Position = new PixelPoint(
-            (int)(cursorScreen.X - dragOffset.X),
-            (int)(cursorScreen.Y - dragOffset.Y));
+        floatingWindow.Position = cursorScreen - dragOffset;
 
-        // *** Set floating state BEFORE capture transfer ***
-        // pointer.Capture(this) will synchronously fire DragCompleted on LeftPressedThumb,
-        // which bubbles to ItemDragCompleted. That handler checks _floatingState and returns early.
-        _floatingState = new FloatingDragState
-        {
-            FloatingWindow = floatingWindow,
-            FloatingTabsControl = floatingTabsControl,
-            DragOffset = dragOffset
-        };
+        // ItemDragCompleted must see the floating state during capture transfer.
+        _floatingState = new FloatingDragState(floatingWindow, floatingTabsControl, item, dragOffset);
 
-        if (!fromMergedDrag)
-            // Transfer pointer capture from LeftPressedThumb → TabsControl.
-            // This fires DragCompleted on the thumb synchronously (handled above).
-            // After this, OnPointerMoved / OnPointerReleased on TabsControl drive the floating drag.
-            pointer!.Capture(this);
+        CaptureDrag(pointer);
 
         // Release the old presenters before the page is inserted into a different TabControl.
         if (!TryRemoveItemForTransfer(item, draggedItem, out var removedIndex))
-            return;
-
-        // Reset drag state on the source: the item is gone
-        _draggedItem = null;
-        _dragging = false;
-        foreach (var di in DragTabItems())
         {
-            di.IsDragging = false;
-            di.IsSiblingDragging = false;
+            _floatingState = null;
+            pointer.Capture(null);
+            floatingWindow.Close();
+            return;
         }
+
+        _draggedItem = null;
+        SetDraggingItem(null);
 
         // Handle source remaining tabs selection (or close if empty)
         HandleSourceEmptied(removedIndex);
@@ -1046,7 +826,7 @@ public class TabsView : TabbedPage
 
         Dispatcher.UIThread.Post(() =>
         {
-            _ = floatingTabsControl.AddSourceItem(item);
+            hostItems.Add(item);
             floatingTabsControl.SelectedItem = item;
             floatingTabsControl.InvalidateTabLayout();
         }, DispatcherPriority.Loaded);
@@ -1061,74 +841,44 @@ public class TabsView : TabbedPage
     {
         base.OnPointerMoved(e);
 
-        if (_floatingState is { } fs)
-        {
-            HandleFloatingPointerMoved(e, fs);
+        if (e.Pointer != _capturedPointer)
             return;
-        }
 
-        // Continue-drag after merge: _draggedItem is set and pointer is captured to this TC
-        if (_draggedItem is not null && _dragging)
-        {
+        if (_floatingState is { } state)
+            HandleFloatingPointerMoved(e, state);
+        else if (_draggedItem is { IsDragging: true })
             HandleMergedDragPointerMoved(e);
-        }
     }
 
-    private void HandleFloatingPointerMoved(PointerEventArgs e, FloatingDragState fs)
+    private void HandleFloatingPointerMoved(PointerEventArgs e, FloatingDragState state)
     {
-        PixelPoint cursorScreen;
-        try
-        {
-            cursorScreen = this.PointToScreen(e.GetPosition(this));
-        }
-        catch
-        {
-            return;
-        }
-
-        fs.FloatingWindow.Position = new PixelPoint(
-            (int)(cursorScreen.X - fs.DragOffset.X),
-            (int)(cursorScreen.Y - fs.DragOffset.Y));
-
-        // Check if we're over a merge target
-        var mergeTarget = FindReentryTarget(cursorScreen, InterTabController?.Partition, fs.FloatingTabsControl);
-        if (mergeTarget is null)
+        var cursorScreen = this.PointToScreen(e.GetPosition(this));
+        state.Window.Position = cursorScreen - state.DragOffset;
+        if (InterTabController is not { } controller)
             return;
 
-        // === Immediate merge: transfer the tab and continue dragging in the target ===
-        var sourceTC = fs.FloatingTabsControl;
-        if (sourceTC.ItemCount == 0)
+        var target = FindReentryTarget(cursorScreen, controller.Partition, state.Tabs, state.Item);
+        if (target is null)
             return;
 
-        var item = sourceTC.ItemAt(0);
-        var sourceContainer = item is not null ? sourceTC.ContainerFromItem(item) : null;
-        if (item is null || !sourceTC.TryRemoveItemForTransfer(item, sourceContainer, out _))
-            return;
-
-        // Clear floating state on source (us) BEFORE releasing capture
-        var windowToClose = fs.FloatingWindow;
-        _floatingState = null;
-
-        // Release capture from source TabsControl
-        e.Pointer.Capture(null);
-
-        // All operations on mergeTarget must be deferred because it belongs
-        // to a different window with its own LayoutManager. Performing layout
-        // invalidation synchronously here would cause
-        // "InvalidateArrange on wrong LayoutManager".
         var pointer = e.Pointer;
+        var grab = _dragStartPointerInTab;
+        pointer.Capture(null);
+
+        // Defer the transfer across layout managers. Recheck the target before
+        // removing the page; the window may have closed while the work was queued.
         Dispatcher.UIThread.Post(() =>
         {
-            // Activate the target window (bring to front)
-            if (TopLevel.GetTopLevel(mergeTarget) is Window targetWindow)
-                targetWindow.Activate();
+            if (TopLevel.GetTopLevel(target) is not Window { IsVisible: true } targetWindow ||
+                target.InterTabController is not { } destination || destination.Partition != controller.Partition ||
+                target.GetTransferItems(state.Item) is not { } items ||
+                !state.Tabs.TryRemoveItemForTransfer(state.Item, state.Tabs.ContainerFromItem(state.Item), out _))
+                return;
 
-            // Close the now-empty floating window
-            windowToClose.Close();
-
-            // Start dragging the merged tab in the target TabsControl.
-            // ReceiveMergedItemDrag handles source insertion, layout, and pointer capture.
-            mergeTarget.ReceiveMergedItemDrag(item, pointer, cursorScreen, _dragStartPointerInTab);
+            targetWindow.Activate();
+            target.ReceiveMergedItemDrag(items, state.Item, pointer, cursorScreen, grab);
+            if (state.Window != targetWindow && state.Tabs.ItemCount == 0)
+                state.Window.Close();
         }, DispatcherPriority.Loaded);
     }
 
@@ -1138,35 +888,9 @@ public class TabsView : TabbedPage
     /// </summary>
     private void HandleMergedDragPointerMoved(PointerEventArgs e)
     {
-        var draggedItem = _draggedItem!;
-        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-
-        PixelPoint cursorScreen;
-        try
-        {
-            cursorScreen = this.PointToScreen(e.GetPosition(this));
-        }
-        catch
-        {
-            return;
-        }
-
-        // Compute new X for the dragged tab (relative to TabsPanel)
-        try
-        {
-            var panelScreen = _tabsPanel.PointToScreen(new Point(0, 0));
-            draggedItem.X = ((cursorScreen.X - panelScreen.X) / scaling) - _dragStartPointerInTab.X;
-        }
-        catch
-        {
-            // Can't compute; leave as-is
-        }
-
-        // Check if pointer has breached the header boundary → re-tear-off
+        _draggedItem!.X = e.GetPosition(_tabsPanel).X - _dragStartPointerInTab.X;
         if (InterTabController is { } controller)
-        {
-            MonitorBreach(cursorScreen, controller, true);
-        }
+            MonitorBreach(this.PointToScreen(e.GetPosition(this)), controller, e.Pointer);
 
         Dispatcher.UIThread.Post(_tabsPanel.InvalidateMeasure, DispatcherPriority.Loaded);
     }
@@ -1180,45 +904,39 @@ public class TabsView : TabbedPage
     {
         base.OnPointerReleased(e);
 
-        if (_floatingState is not null)
+        if (e.Pointer == _capturedPointer)
         {
-            _floatingState = null;
             e.Handled = true;
             e.Pointer.Capture(null);
-            return;
-        }
-
-        // Complete a continued-drag after merge
-        if (_draggedItem is not null && _dragging)
-        {
-            e.Pointer.Capture(null);
-            e.Handled = true;
-
-            foreach (var item in DragTabItems())
-            {
-                item.IsDragging = false;
-                item.IsSiblingDragging = false;
-            }
-
-            _dragging = false;
-
-            Dispatcher.UIThread.Post(_tabsPanel.InvalidateMeasure, DispatcherPriority.Loaded);
         }
     }
 
+    private void CaptureDrag(IPointer pointer)
+    {
+        if (pointer.Captured != this)
+            pointer.Capture(this);
+        _capturedPointer = pointer;
+    }
+
     /// <summary>
-    /// Handles unexpected capture loss during a floating drag.
-    /// Leaves the floating window as-is (it already has the tab).
+    /// Both release and unexpected capture loss finish a continued drag.
+    /// A torn-off window keeps its tab.
     /// </summary>
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
 
-        if (_floatingState is not { } fs)
+        // A descendant thumb also reports capture loss here, before DragCompleted.
+        if (_capturedPointer != e.Pointer)
             return;
 
+        _capturedPointer = null;
         _floatingState = null;
-        fs.FloatingWindow.Opacity = 1.0;
+        if (_draggedItem is { IsDragging: true })
+        {
+            SetDraggingItem(null);
+            Dispatcher.UIThread.Post(_tabsPanel.InvalidateMeasure, DispatcherPriority.Loaded);
+        }
     }
 
     /// <summary>
@@ -1226,77 +944,24 @@ public class TabsView : TabbedPage
     /// The pointer is captured to this control, and <see cref="OnPointerMoved"/> /
     /// <see cref="OnPointerReleased"/> handle the ongoing drag (including re-tear-off via MonitorBreach).
     /// </summary>
-    /// <param name="item"></param>
-    /// <param name="pointer"></param>
-    /// <param name="cursorScreen"></param>
-    /// <param name="pointerInTab">The pointer offset inside the tab at drag start (DIPs), from the source.</param>
-    internal void ReceiveMergedItemDrag(object item, IPointer pointer, PixelPoint cursorScreen, Point pointerInTab)
+    private void ReceiveMergedItemDrag(IList items, object item, IPointer pointer, PixelPoint cursorScreen, Point pointerInTab)
     {
-        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-
-        // Use the original pointer-in-tab offset from the source so the
-        // relative cursor-to-tab position stays consistent across merges.
         _dragStartPointerInTab = pointerInTab;
-
-        // Calculate cursor X relative to the TabsPanel to determine the insert index.
-        double cursorXInPanel = 0;
-        try
-        {
-            var panelScreen = _tabsPanel.PointToScreen(new Point(0, 0));
-            cursorXInPanel = (cursorScreen.X - panelScreen.X) / scaling;
-        }
-        catch
-        {
-            // Fall through — insert at end
-        }
-
-        // Find the best insertion index based on cursor position among existing tabs.
-        var insertIndex = CalculateInsertIndex(cursorXInPanel);
-
-        // Insert the item at the computed position (instead of appending at end)
-        _ = InsertSourceItem(insertIndex, item);
-
+        var insertIndex = CalculateInsertIndex(_tabsPanel.PointToClient(cursorScreen).X);
+        items.Insert(insertIndex, item);
         SelectedItem = item;
 
-        // Force a synchronous layout pass so that TabsPanel recalculates _itemWidth
-        // for the new tab count. Without this, the tab widths reflect the old count
-        // and overflow under the window control buttons.
+        // Adding a tab can shrink the whole strip. Resolve its container after reflow.
         InvalidateTabLayout();
         UpdateLayout();
-
-        // Now find the container after layout is complete
-        if (ContainerFromItem(item) is not TabsViewItem container)
+        if (ContainerFromItem(item) is not { } container)
             return;
 
-        // Compute the X position of the tab so it appears under the cursor at the grab point
-        try
-        {
-            var panelScreen = _tabsPanel.PointToScreen(new Point(0, 0));
-            container.X = ((cursorScreen.X - panelScreen.X) / scaling) - _dragStartPointerInTab.X;
-        }
-        catch
-        {
-            // Leave X at default (0) if we can't compute
-        }
-
-        // Set up drag state on this TabsControl
+        container.X = _tabsPanel.PointToClient(cursorScreen).X - pointerInTab.X;
         _draggedItem = container;
-        _dragging = true;
         container.IsSelected = true;
-
-        // Set drag visual state
-        foreach (var di in DragTabItems())
-        {
-            di.IsDragging = false;
-            di.IsSiblingDragging = true;
-        }
-        container.IsDragging = true;
-        container.IsSiblingDragging = false;
-
-        // Capture pointer to this TabsControl so OnPointerMoved/Released drive the drag.
-        // This makes the merged tab follow the cursor and enables re-tear-off.
-        pointer.Capture(this);
-
+        SetDraggingItem(container);
+        CaptureDrag(pointer);
         Dispatcher.UIThread.Post(_tabsPanel.InvalidateMeasure, DispatcherPriority.Loaded);
     }
 
@@ -1313,30 +978,23 @@ public class TabsView : TabbedPage
             if (cursorXInPanel > tabMid)
                 index = di.LogicalIndex + 1;
         }
-        return index;
+        return int.Max(index, int.Min(FixedHeaderCount, ItemCount));
     }
 
     /// <summary>
     /// Finds a <see cref="TabsView"/> instance (in any window) whose tab header area
     /// contains the given screen point and belongs to the same partition.
     /// </summary>
-    /// <param name="screenPoint">Pointer position in screen coordinates.</param>
-    /// <param name="partition">Partition string to match (null matches null).</param>
-    /// <param name="exclude">A <see cref="TabsView"/> to exclude (e.g. the floating window's TC).</param>
-    private static TabsView? FindReentryTarget(PixelPoint screenPoint, string? partition, TabsView? exclude)
+    private static TabsView? FindReentryTarget(PixelPoint screenPoint, string? partition, TabsView exclude, object item)
     {
-        foreach (var tc in _LoadedInstances)
+        foreach (var target in LoadedInstances)
         {
-            if (tc == exclude)
+            if (target == exclude || target.InterTabController is not { } controller || controller.Partition != partition ||
+                target.GetTransferItems(item) is null)
                 continue;
 
-            // Partition matching: both must be null, or the same string
-            var tcPartition = tc.InterTabController?.Partition;
-            if (tcPartition != partition)
-                continue;
-
-            if (tc.IsPointInTabHeaderArea(screenPoint))
-                return tc;
+            if (target.IsPointInTabHeaderArea(screenPoint))
+                return target;
         }
 
         return null;
@@ -1376,25 +1034,8 @@ public class TabsView : TabbedPage
         }
     }
 
-    /// <summary>
-    /// Mutable state held on the SOURCE <see cref="TabsView"/> during a tear-off drag.
-    /// The source retains pointer capture and uses this state to move the floating window
-    /// and detect merge targets.
-    /// </summary>
-    private sealed class FloatingDragState
-    {
-        /// <summary>The floating window created by the tear-off, or the source window for single-tab drag.</summary>
-        public required Window FloatingWindow { get; init; }
-
-        /// <summary>The <see cref="TabsView"/> inside the floating window, or this TC for single-tab drag.</summary>
-        public required TabsView FloatingTabsControl { get; init; }
-
-        /// <summary>
-        /// Pixel offset from the pointer to the floating window's top-left corner,
-        /// preserved so the window follows the pointer smoothly.
-        /// </summary>
-        public required Point DragOffset { get; init; }
-    }
+    // The source retains pointer capture while the floating window follows it.
+    private sealed record FloatingDragState(Window Window, TabsView Tabs, object Item, PixelPoint DragOffset);
 
     #endregion
 }

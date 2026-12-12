@@ -11,7 +11,7 @@ public class TabsViewItem : TabItem
 {
     #region Private Fields
 
-    private int _prevZindex;
+    private int _previousZIndex;
     private IPointer? _middleClickPointer;
 
     #endregion
@@ -39,6 +39,8 @@ public class TabsViewItem : TabItem
     #endregion
 
     #region Public Properties
+
+    internal LeftPressedThumb? DragThumb { get; private set; }
 
     public double X
     {
@@ -95,7 +97,15 @@ public class TabsViewItem : TabItem
     {
         base.OnApplyTemplate(e);
 
-        if (e.NameScope.Find<LeftPressedThumb>("PART_Thumb") is not { } thumb)
+        if (DragThumb is { } previous)
+        {
+            previous.DragStarted -= ThumbOnDragStarted;
+            previous.DragDelta -= ThumbOnDragDelta;
+            previous.DragCompleted -= ThumbOnDragCompleted;
+        }
+
+        DragThumb = e.NameScope.Find<LeftPressedThumb>("PART_Thumb");
+        if (DragThumb is not { } thumb)
             return;
 
         thumb.DragStarted += ThumbOnDragStarted;
@@ -110,8 +120,7 @@ public class TabsViewItem : TabItem
         if (IsSelected || IsDragging)
             return;
         
-        _prevZindex = ZIndex;
-        
+        _previousZIndex = ZIndex;
         ZIndex = ZIndexes.PointerOver;
     }
     
@@ -120,16 +129,15 @@ public class TabsViewItem : TabItem
         base.OnPointerExited(e);
 
         if (!(IsSelected || IsDragging))
-            ZIndex = _prevZindex;
+            ZIndex = _previousZIndex;
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
 
-        if (change.Property == IsSelectedProperty)
-            if (change.GetNewValue<bool>())
-                ZIndex = ZIndexes.Selected;
+        if (change.Property == IsSelectedProperty && change.GetNewValue<bool>())
+            ZIndex = ZIndexes.Selected;
 
         if (change.Property == IsSelectedProperty || change.Property == IsPointerOverProperty ||
             change.Property == IsDraggingProperty)
@@ -200,24 +208,17 @@ public class TabsViewItem : TabItem
     {
         if (sender is not LeftPressedThumb thumb)
             return;
-        var screenPosition = thumb.LastScreenPosition;
-
-        var previewEventArgs = new DragTabDragDeltaEventArgs(PreviewDragDelta, this, e)
+        var preview = new DragTabDragDeltaEventArgs(PreviewDragDelta, this, e)
         {
-            PointerScreenPosition = screenPosition
+            PointerScreenPosition = thumb.LastScreenPosition
         };
-        RaiseEvent(previewEventArgs);
-        // if (previewEventArgs.Cancel)
-        //     thumb.CancelDrag();
-        if (!previewEventArgs.Handled)
+        RaiseEvent(preview);
+        if (!preview.Handled)
         {
-            var eventArgs = new DragTabDragDeltaEventArgs(DragDelta, this, e)
+            RaiseEvent(new DragTabDragDeltaEventArgs(DragDelta, this, e)
             {
-                PointerScreenPosition = screenPosition
-            };
-            RaiseEvent(eventArgs);
-            //if (eventArgs.Cancel)
-            //    thumb.CancelDrag();
+                PointerScreenPosition = preview.PointerScreenPosition
+            });
         }
     }
 

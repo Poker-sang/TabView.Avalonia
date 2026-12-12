@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Avalonia;
@@ -8,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
@@ -34,8 +34,9 @@ public class Material3ThemeTests
         var app = Assert.IsType<Demo.App>(Application.Current);
         app.SetTheme(Demo.DemoTheme.Material3);
         var tabs = new TabsView { InterTabController = null, RightIndent = 0, ShowDefaultAddButton = false };
+        var pages = Assert.IsAssignableFrom<IList<Page>>(tabs.Pages);
         for (var index = 0; index < 10; index++)
-            ((IList<Page>)tabs.Pages).Add(new ContentPage
+            pages.Add(new ContentPage
             {
                 Header = $"Document {index}",
                 Icon = withIcons ? new Border { Width = 16, Height = 16, Background = Brushes.Red } : null
@@ -69,7 +70,6 @@ public class Material3ThemeTests
             tabs.SelectedIndex = 7;
             Flush(window);
             CheckButtons(null);
-            SavePreview(tabs, $"material3-crowded-close-{withIcons}.png");
             window.Width = 200;
             Flush(window);
             CheckButtons(null);
@@ -90,7 +90,6 @@ public class Material3ThemeTests
             window.Width = 760;
             Flush(window);
             CheckButtons(true);
-            SavePreview(tabs, $"material3-close-priority-{withIcons}.png");
             overrides.Set(TabsViewMaterial3Tokens.CloseButtonVisibilityThreshold, 80d);
             Flush(window);
             CheckButtons(null);
@@ -115,11 +114,11 @@ public class Material3ThemeTests
             window.MouseMove(click);
             Flush(window);
             Assert.True(selectedClose.IsPointerOver);
-            window.MouseDown(click, global::Avalonia.Input.MouseButton.Left);
-            window.MouseUp(click, global::Avalonia.Input.MouseButton.Left);
+            window.MouseDown(click, MouseButton.Left);
+            window.MouseUp(click, MouseButton.Left);
             Flush(window);
-            Assert.Equal(9, tabs.Pages.Count());
-            Assert.DoesNotContain(target, tabs.Pages);
+            Assert.Equal(9, pages.Count);
+            Assert.DoesNotContain(target, pages);
 
             void CheckButtons(bool? visible)
             {
@@ -150,7 +149,7 @@ public class Material3ThemeTests
         app.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         using var clock = new ManualFrameSource(Dispatcher.UIThread.VerifyAccess);
         var tabs = new TabsView { InterTabController = null, RightIndent = 0 };
-        var pages = (IList<Page>)tabs.Pages;
+        var pages = Assert.IsAssignableFrom<IList<Page>>(tabs.Pages);
         for (var index = 0; index < 3; index++) pages.Add(new ContentPage { Header = $"Document {index}" });
         tabs.AddTabButtonClick += (_, _) => pages.Add(new ContentPage { Header = "Added by pointer" });
         var window = new Window { Width = 840, Height = 240, Content = tabs };
@@ -172,9 +171,9 @@ public class Material3ThemeTests
             var scheme = new ColorScheme { Seed = Color.Parse("#4285F4") };
             Assert.Equal(SchemeColor(scheme, MaterialTokens.Sys.Color.PrimaryContainer, dark),
                 Assert.IsAssignableFrom<ISolidColorBrush>(add.Background).Color);
-            SavePreview(tabs, $"material3-add-hover-{dark}.png");
-            window.MouseDown(addPoint, global::Avalonia.Input.MouseButton.Left);
-            window.MouseUp(addPoint, global::Avalonia.Input.MouseButton.Left); Frames();
+            window.MouseDown(addPoint, MouseButton.Left);
+            window.MouseUp(addPoint, MouseButton.Left);
+            Frames();
             Assert.Equal(4, pages.Count);
 
             tabs.SelectedIndex = pages.Count - 1;
@@ -187,12 +186,13 @@ public class Material3ThemeTests
             var sample = closeSurface.TranslatePoint(new Point(10, 3), tabs)!.Value;
             using var before = Render(tabs);
             var closePoint = close.TranslatePoint(new Point(14, 14), window)!.Value;
-            window.MouseMove(closePoint); Frames();
+            window.MouseMove(closePoint);
+            Frames();
             using var hovered = Render(tabs);
             Assert.NotEqual(Pixel(before, sample), Pixel(hovered, sample));
-            SavePreview(tabs, $"material3-close-hover-{dark}.png");
-            window.MouseDown(closePoint, global::Avalonia.Input.MouseButton.Left);
-            window.MouseUp(closePoint, global::Avalonia.Input.MouseButton.Left); Frames();
+            window.MouseDown(closePoint, MouseButton.Left);
+            window.MouseUp(closePoint, MouseButton.Left);
+            Frames();
             Assert.Equal(3, pages.Count);
         }
         finally { window.Close(); app.SetTheme(Demo.DemoTheme.Fluent2); }
@@ -258,15 +258,15 @@ public class Material3ThemeTests
             window.Resources.MergedDictionaries.Remove(resources);
             Flush(window);
 
-            SavePreview(window.MyTabsView, dark ? "material3-dark.png" : "material3-light.png");
+            var pages = Assert.IsAssignableFrom<IList<Page>>(window.MyTabsView.Pages);
             window.MyTabsView.AddItemCommand.Execute(null);
             Flush(window);
-            Assert.Equal(4, window.MyTabsView.Pages.Count());
+            Assert.Equal(4, pages.Count);
             var added = window.MyTabsView.SelectedTabItem!;
             added.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PART_CloseButton")
                 .Command!.Execute(added);
             Flush(window);
-            Assert.Equal(3, window.MyTabsView.Pages.Count());
+            Assert.Equal(3, pages.Count);
         }
         finally
         {
@@ -289,8 +289,9 @@ public class Material3ThemeTests
         app.RequestedThemeVariant = ThemeVariant.Light;
         using var clock = new ManualFrameSource(Dispatcher.UIThread.VerifyAccess);
         var tabs = new TabsView { InterTabController = null, RightIndent = 0, ShowDefaultAddButton = false };
+        var pages = Assert.IsAssignableFrom<IList<Page>>(tabs.Pages);
         for (var i = 0; i < count; i++)
-            ((IList<Page>)tabs.Pages).Add(new ContentPage { Header = $"Document {i}" });
+            pages.Add(new ContentPage { Header = $"Document {i}" });
         tabs.SelectedIndex = selected ? 2 : 0;
         var window = new Window { Width = 840, Height = 300, Content = tabs };
         AnimationScope.Initialize(window, clock);
@@ -336,7 +337,6 @@ public class Material3ThemeTests
             // The top outside corner remains the strip color even while the layer is visible.
             var outside = chrome.TranslatePoint(new Point(foot, 0), tabs)!.Value;
             Assert.Equal(Pixel(before, outside), Pixel(hovered, outside));
-            SavePreview(tabs, $"material3-hover-{count}-{selected}.png");
             window.MouseMove(new Point(420, 180));
             Flush(window);
             Assert.Equal(!selected, leftSeparator.IsVisible);
@@ -370,8 +370,9 @@ public class Material3ThemeTests
         var resources = new MaterialResource();
         resources.Children.Add(colors);
         tabs.Resources.MergedDictionaries.Add(resources);
+        var pages = Assert.IsAssignableFrom<IList<Page>>(tabs.Pages);
         for (var index = 0; index < count; index++)
-            ((IList<Page>)tabs.Pages).Add(new ContentPage { Header = $"Document {index}" });
+            pages.Add(new ContentPage { Header = $"Document {index}" });
         tabs.SelectedIndex = 1;
         var window = new Window { Width = 840, Height = 100, Content = tabs };
         AnimationScope.Initialize(window);
@@ -407,7 +408,6 @@ public class Material3ThemeTests
                 Assert.True((Pixel(bitmap, new Point(x, bottom)) & 0xff) > 0, "The connected foot was clipped outside the tab bounds.");
                 Assert.Equal(0, Pixel(bitmap, new Point(x, aboveFoot)) & 0xff);
             }
-            if (scale == 1) SavePreview(tabs, $"material3-feet-{count}.png");
         }
         finally { window.Close(); app.SetTheme(Demo.DemoTheme.Fluent2); }
     }
@@ -468,7 +468,7 @@ public class Material3ThemeTests
         app.RequestedThemeVariant = ThemeVariant.Dark;
         var window = new Demo.MainWindow();
         window.AddFirstPage();
-        var pages = (IList<Page>)window.MyTabsView.Pages;
+        var pages = Assert.IsAssignableFrom<IList<Page>>(window.MyTabsView.Pages);
         var page = Assert.IsType<ContentPage>(pages[1]);
         var editor = new TextBox { Text = "Material / Fluent roundtrip" };
         page.Content = editor;
@@ -486,7 +486,7 @@ public class Material3ThemeTests
                 Flush(window);
                 Assert.Equal((Demo.DemoTheme)theme, Demo.App.SelectedTheme);
                 Assert.Equal(1, window.MyTabsView.SelectedIndex);
-                Assert.Same(page, ((IList<Page>)window.MyTabsView.Pages)[1]);
+                Assert.Same(page, Assert.IsAssignableFrom<IList<Page>>(window.MyTabsView.Pages)[1]);
                 Assert.Same(editor, page.Content);
                 Assert.Equal("Material / Fluent roundtrip", editor.Text);
                 Assert.Equal(ThemeVariant.Dark, app.ActualThemeVariant);
@@ -548,14 +548,5 @@ public class Material3ThemeTests
         window.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
-    }
-
-    private static void SavePreview(Control control, string name)
-    {
-        var directory = Path.Combine(AppContext.BaseDirectory, "previews");
-        Directory.CreateDirectory(directory);
-        using var bitmap = new RenderTargetBitmap(new PixelSize((int)control.Bounds.Width, (int)control.Bounds.Height));
-        bitmap.Render(control);
-        bitmap.Save(Path.Combine(directory, name));
     }
 }

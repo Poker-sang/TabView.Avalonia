@@ -51,18 +51,11 @@ public sealed class TopPanel : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        if (Children.Count == 0)
-            return new();
+        if (TryGetParts() is not { } p)
+            return default;
 
-        var parts = TryGetParts();
-        if (parts is null)
-            return new();
-
-        var p = parts.Value;
         var height = 0d;
         var width = 0d;
-        var availableWidth = availableSize.Width;
-        var availableHeight = availableSize.Height;
 
         MeasureControl(p.LeftDragWindowThumb);
         MeasureControl(p.RightDragWindowThumb);
@@ -72,14 +65,11 @@ public sealed class TopPanel : Panel
         MeasureControl(p.TabsControl);
         MeasureControl(p.MiddleDragWindowThumb);
 
-        width = double.Max(availableWidth, width);
-
-        return new Size(width, height);
+        return new Size(double.IsFinite(availableSize.Width) ? double.Max(availableSize.Width, width) : width, height);
 
         void MeasureControl(Control control)
         {
-            var currentAvailableWidth = availableWidth - width;
-            control.Measure(new Size(currentAvailableWidth, availableHeight));
+            control.Measure(new Size(double.Max(0, availableSize.Width - width), availableSize.Height));
             width += control.DesiredSize.Width;
             height = double.Max(height, control.DesiredSize.Height);
         }
@@ -87,102 +77,31 @@ public sealed class TopPanel : Panel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        if (Children.Count is 0)
+        if (TryGetParts() is not { } parts)
             return finalSize;
 
-        var parts = TryGetParts();
-        if (parts is null)
-            return finalSize;
+        var height = double.Max(parts.TabsControl.DesiredSize.Height, finalSize.Height);
+        var x = 0d;
+        Arrange(parts.LeftDragWindowThumb);
+        Arrange(parts.LeftHeaderContent);
 
-        var p = parts.Value;
-        var partsWidth = new PartsWidth
-        {
-            LeftDragWindowThumb = p.LeftDragWindowThumb.DesiredSize.Width,
-            LeftHeaderContent = p.LeftHeaderContent.DesiredSize.Width,
-            TabsControl = p.TabsControl.DesiredSize.Width,
-            AddTabButton = p.AddTabButton.DesiredSize.Width,
-            MiddleDragWindowThumb = p.MiddleDragWindowThumb.DesiredSize.Width,
-            RightHeaderContent = p.RightHeaderContent.DesiredSize.Width,
-            RightDragWindowThumb = p.RightDragWindowThumb.DesiredSize.Width
-        };
-
-        var tabsHeight = double.Max(p.TabsControl.DesiredSize.Height, finalSize.Height);
-
-        var withoutTabsWidth =
-            partsWidth.LeftDragWindowThumb
-            + partsWidth.LeftHeaderContent
-            + partsWidth.AddTabButton
-            + partsWidth.MiddleDragWindowThumb
-            + partsWidth.RightHeaderContent
-            + partsWidth.RightDragWindowThumb;
-        
-        var availableTabsWidth = finalSize.Width - withoutTabsWidth;
-
-        if (partsWidth.TabsControl < availableTabsWidth)
-        {
-            ArrangeWhenTabsFit(p, partsWidth, tabsHeight, finalSize.Width);
-            return finalSize;
-        }
-
-        ArrangeWhenTabsUnfit(p, partsWidth, tabsHeight, availableTabsWidth);
+        // Reserve both ends of the strip, then give any space left by the tabs to the drag area.
+        var available = double.Max(0, finalSize.Width - x - parts.AddTabButton.DesiredSize.Width
+            - parts.RightHeaderContent.DesiredSize.Width - parts.RightDragWindowThumb.DesiredSize.Width);
+        var tabsWidth = double.Min(available, parts.TabsControl.DesiredSize.Width);
+        Arrange(parts.TabsControl, tabsWidth);
+        Arrange(parts.AddTabButton);
+        Arrange(parts.MiddleDragWindowThumb, available - tabsWidth);
+        Arrange(parts.RightHeaderContent);
+        Arrange(parts.RightDragWindowThumb);
         return finalSize;
-    }
 
-    /// <summary>
-    /// |leftThumb|leftContent|tab1    |tab2    |addTabButton|---middleThumb---|rightContent|rightThumb|
-    /// </summary>
-    private static void ArrangeWhenTabsFit(PartsStruct parts, PartsWidth widths, double tabsHeight, double finalWidth)
-    {
-        double x = 0;
-        parts.LeftDragWindowThumb.Arrange(new Rect(x, 0, widths.LeftDragWindowThumb, tabsHeight));
-        x += widths.LeftDragWindowThumb;
-        parts.LeftHeaderContent.Arrange(new Rect(x, 0, widths.LeftHeaderContent, tabsHeight));
-        x += widths.LeftHeaderContent;
-        parts.TabsControl.Arrange(new Rect(x, 0, widths.TabsControl, tabsHeight));
-        x += widths.TabsControl;
-
-        // Let the theme apply alignment and margins within the full strip height.
-        parts.AddTabButton.Arrange(new Rect(x, 0, widths.AddTabButton, tabsHeight));
-        x += widths.AddTabButton;
-
-        var availableSpaceWidth =
-            finalWidth
-            - widths.LeftDragWindowThumb
-            - widths.LeftHeaderContent
-            - widths.TabsControl
-            - widths.AddTabButton
-            - widths.RightHeaderContent
-            - widths.RightDragWindowThumb;
-
-        parts.MiddleDragWindowThumb.Arrange(new Rect(x, 0, availableSpaceWidth, tabsHeight));
-        x += availableSpaceWidth;
-        parts.RightHeaderContent.Arrange(new Rect(x, 0, widths.RightHeaderContent, tabsHeight));
-        x += widths.RightHeaderContent;
-        parts.RightDragWindowThumb.Arrange(new Rect(x, 0, widths.RightDragWindowThumb, tabsHeight));
-    }
-
-    /// <summary>
-    /// |leftThumb|leftContent|tab1|tab2|tab3|tab4|tab5|tab6|tab7|addTabButton|rightContent|rightThumb|
-    /// </summary>
-    private static void ArrangeWhenTabsUnfit(PartsStruct parts, PartsWidth widths, double tabsHeight,
-        double availableTabsWidth)
-    {
-        double x = 0;
-        parts.LeftDragWindowThumb.Arrange(new Rect(x, 0, widths.LeftDragWindowThumb, tabsHeight));
-        x += widths.LeftDragWindowThumb;
-        parts.LeftHeaderContent.Arrange(new Rect(x, 0, widths.LeftHeaderContent, tabsHeight));
-        x += widths.LeftHeaderContent;
-
-        parts.TabsControl.Arrange(new Rect(x, 0, availableTabsWidth, tabsHeight));
-        x += availableTabsWidth;
-
-        parts.AddTabButton.Arrange(new Rect(x, 0, widths.AddTabButton, tabsHeight));
-        x += widths.AddTabButton;
-
-        parts.MiddleDragWindowThumb.Arrange(new Rect(x, 0, 0, tabsHeight));
-        parts.RightHeaderContent.Arrange(new Rect(x, 0, widths.RightHeaderContent, tabsHeight));
-        x += widths.RightHeaderContent;
-        parts.RightDragWindowThumb.Arrange(new Rect(x, 0, widths.RightDragWindowThumb, tabsHeight));
+        void Arrange(Control control, double? width = null)
+        {
+            var slotWidth = width ?? control.DesiredSize.Width;
+            control.Arrange(new Rect(x, 0, slotWidth, height));
+            x += slotWidth;
+        }
     }
 
     private readonly struct PartsStruct
@@ -194,16 +113,5 @@ public sealed class TopPanel : Panel
         public Control MiddleDragWindowThumb { get; init; }
         public Control RightHeaderContent { get; init; }
         public Control RightDragWindowThumb { get; init; }
-    }
-
-    private readonly ref struct PartsWidth
-    {
-        public double LeftDragWindowThumb { get; init; }
-        public double LeftHeaderContent { get; init; }
-        public double TabsControl { get; init; }
-        public double AddTabButton { get; init; }
-        public double MiddleDragWindowThumb { get; init; }
-        public double RightHeaderContent { get; init; }
-        public double RightDragWindowThumb { get; init; }
     }
 }
